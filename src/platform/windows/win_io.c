@@ -1903,14 +1903,19 @@ void win_pin_toggle_all(void *ctx) {
 #if SNIP_HAS_OCR
 /* A capture owns one non-activating panel. Pin and scroll results instead get
  * independent windows and never dismiss a newer capture. */
-enum { OCR_EDIT = 1000, OCR_COPY, OCR_TABLE, OCR_MD };
+#include "win_translation.h"
+enum { OCR_EDIT = 1000, OCR_COPY, OCR_GOOGLE, OCR_TRANSLATE, OCR_TABLE, OCR_MD, OCR_RESULT, OCR_COPY_RESULT };
+enum { OCR_POLL = 1 };
 
 typedef struct {
-    HWND hwnd, owner, edit;
+    HWND hwnd, owner, edit, result;
+    translation_t *job;
     HFONT font;
     const WCHAR *face;
     UINT dpi;
-    bool dark, table, markdown;
+    bool dark, table, markdown, google;
+    RECT translation_bar;
+    int source_heading;
     POINT anchor;
     wchar_t *draft[3];
     size_t len;
@@ -1944,12 +1949,12 @@ static void ocr_close(ocr_view_t *v, bool copied) {
 
 /* Copy the current editable text, including corrections made after recognition.
  * A busy clipboard leaves the text in place for another attempt. */
-static void ocr_copy(ocr_view_t *v) {
-    int n = GetWindowTextLengthW(v->edit);
+static void ocr_copy_from(ocr_view_t *v, HWND source) {
+    int n = GetWindowTextLengthW(source);
     if (n <= 0) return;
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, ((size_t)n + 1) * sizeof(wchar_t));
     wchar_t *text = mem ? GlobalLock(mem) : NULL;
-    if (text && !GetWindowTextW(v->edit, text, n + 1)) {
+    if (text && !GetWindowTextW(source, text, n + 1)) {
         GlobalUnlock(mem);
         text = NULL;
     }
@@ -1987,27 +1992,84 @@ static int ocr_tabs(ocr_view_t *v, const wchar_t *text) {
     return x;
 }
 
+static int ocr_bar_height(ocr_view_t *v, int width) {
+    return ocr_px(v, GetDlgItem(v->hwnd, OCR_TABLE) && width < ocr_px(v, 508) ? 78 : 44);
+}
+
+static void ocr_translation_enabled(ocr_view_t *v, bool enabled) {
+    EnableWindow(GetDlgItem(v->hwnd, OCR_GOOGLE), enabled);
+    EnableWindow(GetDlgItem(v->hwnd, OCR_TRANSLATE), enabled);
+}
+
 static void ocr_layout(ocr_view_t *v) {
     RECT r;
     GetClientRect(v->hwnd, &r);
-    int gap = ocr_px(v, 8), bar = ocr_px(v, 44), bh = ocr_px(v, 26);
-    int x = r.right, y = r.bottom - (bar + bh) / 2;
-    int w = max(1, min(ocr_px(v, 84), (r.right - 5 * gap) / 4));
-    const int width[] = { w, min(ocr_px(v, 72), w), min(ocr_px(v, 104), w + gap) };
-    const int ids[] = { OCR_COPY, OCR_TABLE, OCR_MD };
-    for (size_t i = 0; i < ARRAYSIZE(ids); i++) {
-        HWND button = GetDlgItem(v->hwnd, ids[i]);
-        if (!button) continue;
-        x -= gap + width[i];
-        MoveWindow(button, x, y, width[i], bh, TRUE);
+    int gap = ocr_px(v, 8), bar = ocr_bar_height(v, r.right), bh = ocr_px(v, 26);
+    int y = r.bottom - (ocr_px(v, 44) + bh) / 2;
+    int count = GetDlgItem(v->hwnd, OCR_TABLE) ? 5 : 3;
+    bool wrap = bar > ocr_px(v, 44);
+    int cols = wrap ? 3 : count;
+    int w = max(1, min(ocr_px(v, 112), (r.right - (cols + 1) * gap) / cols));
+    for (int i = 0; i < count; ++i)
+        MoveWindow(GetDlgItem(v->hwnd, OCR_COPY + i), r.right - (i % cols + 1) * (w + gap),
+                   y - (i / cols) * (bh + gap), w, bh, TRUE);
+    int top = gap, bottom = r.bottom - bar;
+    int width = max(1, r.right - gap - 1);
+    v->source_heading = 0;
+    SetRectEmpty(&v->translation_bar);
+    if (v->result && IsWindowVisible(v->result)) {
+        // Keep both text columns aligned. The copy action belongs in the divider.
+        int header = bh + gap;
+        if (bottom >= ocr_px(v, 252)) {
+            v->source_heading = bh;
+            top += bh;
+        }
+        int available = max(2, bottom - top - header - 3 * gap);
+        int source_height = available / 2;
+        int divider = top + source_height + gap;
+        v->translation_bar = (RECT){0, divider, r.right, divider + header};
+        int copy_width = min(ocr_px(v, 116), max(1, r.right / 3));
+        MoveWindow(GetDlgItem(v->hwnd, OCR_COPY_RESULT), r.right - gap - copy_width,
+                   divider + gap / 2, copy_width, bh, TRUE);
+        MoveWindow(v->result, gap, divider + header + gap, width, available - source_height, TRUE);
+        bottom = top + source_height;
     }
-    if (v->edit) MoveWindow(v->edit, gap, gap, max(1, r.right - gap - 1), max(1, r.bottom - bar - gap), TRUE);
+    if (v->edit) MoveWindow(v->edit, gap, top, width, max(1, bottom - top), TRUE);
+    InvalidateRect(v->hwnd, NULL, FALSE);
+}
+
+static void ocr_reset_translation(ocr_view_t *v) {
+    if (!v->result) return;
+    KillTimer(v->hwnd, OCR_POLL);
+    translation_release(v->job);
+    v->job = NULL;
+    ocr_translation_enabled(v, GetWindowTextLengthW(v->edit) > 0);
+    SetWindowTextW(GetDlgItem(v->hwnd, OCR_COPY), win_label((win_label_t){0}, WL_COPY));
+    ShowWindow(v->result, SW_HIDE);
+    ShowWindow(GetDlgItem(v->hwnd, OCR_COPY_RESULT), SW_HIDE);
+    ocr_layout(v);
+}
+
+static void ocr_translate(ocr_view_t *v, bool google) {
+    if (v->job) return;
+    translation_t *job = translation_start(v->edit, google);
+    if (!job) return;
+    if (!SetTimer(v->hwnd, OCR_POLL, 100, NULL)) { translation_release(job); return; }
+    v->job = job;
+    v->google = google;
+    ocr_translation_enabled(v, false);
+    SetWindowTextW(v->result, translation_zh() ? L"正在翻译…" : L"Translating...");
+    SetWindowTextW(GetDlgItem(v->hwnd, OCR_COPY), win_label((win_label_t){0}, WL_COPY_SOURCE));
+    ShowWindow(v->result, SW_SHOWNA);
+    ShowWindow(GetDlgItem(v->hwnd, OCR_COPY_RESULT), SW_HIDE);
+    ocr_layout(v);
 }
 
 static void ocr_font(ocr_view_t *v, UINT dpi) {
     HFONT font = win_content_font(v->face ? v->face : win_ui_face(), dpi);
     v->dpi = dpi;
     if (!font) return;
+    if (v->result) SendMessageW(v->result, WM_SETFONT, (WPARAM)font, FALSE);
     if (v->edit) SendMessageW(v->edit, WM_SETFONT, (WPARAM)font, FALSE);
     if (v->font) DeleteObject(v->font);
     v->font = font;
@@ -2093,10 +2155,12 @@ static int ocr_edit(ocr_view_t *v, bool table, bool markdown) {
     bool focused = v->edit && GetFocus() == v->edit;
     if (v->edit) DestroyWindow(v->edit);
     v->edit = edit;
+    ocr_reset_translation(v);
     v->table = table;
     v->markdown = markdown;
     int width = table && !markdown ? ocr_tabs(v, text) : 0;
     EnableWindow(GetDlgItem(v->hwnd, OCR_COPY), *text != 0);
+    ocr_translation_enabled(v, *text != 0);
     free(text);
     HWND mark = GetDlgItem(v->hwnd, OCR_MD);
     if (mark) ShowWindow(mark, table ? SW_SHOWNA : SW_HIDE);
@@ -2171,6 +2235,7 @@ static LRESULT CALLBACK ocr_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     COLORREF bar = v->dark ? RGB(44, 44, 44) : RGB(243, 243, 243);
     switch (msg) {
         case WM_ERASEBKGND: return 1;
+        case WM_CTLCOLORSTATIC:
         case WM_CTLCOLOREDIT:
             SetTextColor((HDC)wp, ink);
             SetBkColor((HDC)wp, bg);
@@ -2180,7 +2245,9 @@ static LRESULT CALLBACK ocr_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             DRAWITEMSTRUCT *d = (DRAWITEMSTRUCT *)lp;
             bool on = (d->CtlID == OCR_TABLE && v->table) || (d->CtlID == OCR_MD && v->markdown);
             bool pressed = (d->itemState & ODS_SELECTED) != 0;
-            bool copy = d->CtlID == OCR_COPY && !(d->itemState & ODS_DISABLED);
+            bool result_copy = d->CtlID == OCR_COPY_RESULT;
+            bool copy = (result_copy || (d->CtlID == OCR_COPY && IsRectEmpty(&v->translation_bar))) &&
+                        !(d->itemState & ODS_DISABLED);
             HDC dc = d->hDC;
             RECT r = d->rcItem;
             int saved = SaveDC(dc);
@@ -2209,7 +2276,32 @@ static LRESULT CALLBACK ocr_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             GetClientRect(hwnd, &r);
             SetDCBrushColor(dc, bg);
             FillRect(dc, &r, GetStockObject(DC_BRUSH));
-            r.top = r.bottom - ocr_px(v, 44);
+            if (!IsRectEmpty(&v->translation_bar)) {
+                int saved = SaveDC(dc);
+                int gap = ocr_px(v, 8);
+                SelectObject(dc, v->font);
+                SetBkMode(dc, TRANSPARENT);
+                win_label_t label;
+                UINT flags = DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS;
+                if (v->source_heading) {
+                    RECT source = {gap, gap / 2, r.right - gap, gap / 2 + v->source_heading};
+                    SetTextColor(dc, v->dark ? RGB(190, 193, 198) : RGB(90, 94, 100));
+                    DrawTextW(dc, win_label(label, WL_SOURCE_TEXT), -1, &source, flags);
+                }
+                RECT title = v->translation_bar;
+                SetDCBrushColor(dc, bar);
+                FillRect(dc, &title, GetStockObject(DC_BRUSH));
+                title.left += gap;
+                title.right -= 2 * gap + min(ocr_px(v, 116), max(1, r.right / 3));
+                wchar_t caption[192];
+                win_label_t engine;
+                swprintf(caption, ARRAYSIZE(caption), L"%ls  ·  %ls", win_label(label, WL_TRANSLATION),
+                         win_label(engine, v->google ? WL_GOOGLE_TRANSLATE : WL_AI_TRANSLATE));
+                SetTextColor(dc, ink);
+                DrawTextW(dc, caption, -1, &title, flags);
+                RestoreDC(dc, saved);
+            }
+            r.top = r.bottom - ocr_bar_height(v, r.right);
             SetDCBrushColor(dc, bar);
             FillRect(dc, &r, GetStockObject(DC_BRUSH));
             if (!v->len) {
@@ -2217,7 +2309,7 @@ static LRESULT CALLBACK ocr_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 SetBkMode(dc, TRANSPARENT);
                 SetTextColor(dc, ink);
                 r.left += ocr_px(v, 10);
-                r.right -= ocr_px(v, 100);
+                r.right -= ocr_px(v, 128);
                 win_label_t text;
                 DrawTextW(dc, win_label(text, WL_NO_TEXT_WAS_RECOGNIZED), -1, &r,
                           DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -2230,7 +2322,7 @@ static LRESULT CALLBACK ocr_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             /* Keep the capture owner's tool cursor out of the native EDIT
              * and its scrollbars. A detached result keeps window resize cursors. */
             if (LOWORD(lp) == HTCLIENT) {
-                SetCursor(LoadCursorW(NULL, (HWND)wp == v->edit ? IDC_IBEAM : IDC_ARROW));
+                SetCursor(LoadCursorW(NULL, ((HWND)wp == v->edit || (HWND)wp == v->result) ? IDC_IBEAM : IDC_ARROW));
                 return TRUE;
             }
             if (v->owner) {
@@ -2244,10 +2336,18 @@ static LRESULT CALLBACK ocr_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 ScreenToClient(hwnd, &p);
                 RECT r;
                 GetClientRect(hwnd, &r);
-                if (p.y >= r.bottom - ocr_px(v, 44) &&
+                if (p.y >= r.bottom - ocr_bar_height(v, r.right) &&
                     ChildWindowFromPointEx(hwnd, p, CWP_SKIPINVISIBLE) == hwnd) return HTCAPTION;
             }
             break;
+        case WM_TIMER:
+            if (wp == OCR_POLL && v->job && translation_ready(v->job, v->result, GetDlgItem(hwnd, OCR_COPY_RESULT))) {
+                KillTimer(hwnd, OCR_POLL);
+                translation_release(v->job);
+                v->job = NULL;
+                ocr_translation_enabled(v, true);
+            }
+            return 0;
         case WM_SIZE: ocr_layout(v); return 0;
         case WM_DPICHANGED: {
             RECT *r = (RECT *)lp;
@@ -2259,11 +2359,15 @@ static LRESULT CALLBACK ocr_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_COMMAND:
             if (LOWORD(wp) == OCR_EDIT && HIWORD(wp) == EN_CHANGE) {
                 EnableWindow(GetDlgItem(hwnd, OCR_COPY), GetWindowTextLengthW((HWND)lp) != 0);
+                ocr_reset_translation(v);
                 return 0;
             }
             if (HIWORD(wp) != BN_CLICKED) break;
             switch (LOWORD(wp)) {
-                case OCR_COPY: ocr_copy(v); return 0;
+                case OCR_COPY: ocr_copy_from(v, v->edit); return 0;
+                case OCR_GOOGLE: ocr_translate(v, true); return 0;
+                case OCR_TRANSLATE: ocr_translate(v, false); return 0;
+                case OCR_COPY_RESULT: ocr_copy_from(v, v->result); return 0;
                 case OCR_TABLE: ocr_edit(v, !v->table, false); return 0;
                 case OCR_MD: ocr_edit(v, true, !v->markdown); return 0;
             }
@@ -2271,6 +2375,7 @@ static LRESULT CALLBACK ocr_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_CLOSE: ocr_close(v, false); return 0;
         case WM_NCDESTROY:
             if (capture_ocr == hwnd) capture_ocr = NULL;
+            translation_release(v->job);
             --ocr_windows;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             if (v->font) DeleteObject(v->font);
@@ -2296,7 +2401,7 @@ bool win_ocr_key(MSG *msg) {
     if (!v) return false;
     bool ctrl = GetKeyState(VK_CONTROL) < 0;
     if (msg->wParam == VK_ESCAPE) ocr_close(v, false);
-    else if (msg->wParam == VK_RETURN && ctrl) ocr_copy(v);
+    else if (msg->wParam == VK_RETURN && ctrl) ocr_copy_from(v, v->edit);
     else if (msg->wParam == 'A' && ctrl && msg->hwnd == v->edit) SendMessageW(v->edit, EM_SETSEL, 0, -1);
     else if (msg->wParam == VK_TAB && GetDlgItem(panel, OCR_TABLE)) {
         if (!(msg->lParam & (1u << 30))) ocr_edit(v, true, v->table && !v->markdown);
@@ -2342,8 +2447,9 @@ static void ocr_open(win_context_t *win, win_display_slot_t *slot, snip_rect_t r
     int gap = ocr_px(v, 8), least = ocr_px(v, 340), width = least;
     {
         bool table = memchr(text, '\t', len) != NULL;
-        static const uint16_t labels[] = {WL_COPY, WL_TABLE, WL_MARKDOWN};
-        for (int i = 0; i < (table ? 3 : 1); i++) {
+        static const uint16_t labels[] = {WL_COPY, WL_GOOGLE_TRANSLATE, WL_AI_TRANSLATE, WL_TABLE, WL_MARKDOWN};
+        for (int i = 0; i < (table ? 5 : 3); i++) {
+            if (!len && i > 0) continue;
             HWND button = CreateWindowExW(0, L"BUTTON", win_label(label, labels[i]), WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                 0, 0, 1, 1, hwnd, (HMENU)(INT_PTR)(OCR_COPY + i), win->instance, NULL);
             if (!button) {
@@ -2351,6 +2457,13 @@ static void ocr_open(win_context_t *win, win_display_slot_t *slot, snip_rect_t r
                 return;
             }
         }
+        HWND copy_result = CreateWindowExW(0, L"BUTTON", win_label(label, WL_COPY_TRANSLATION),
+            WS_CHILD | BS_OWNERDRAW, 0, 0, 1, 1, hwnd, (HMENU)OCR_COPY_RESULT, win->instance, NULL);
+        v->result = CreateWindowExW(0, L"EDIT", NULL, WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_READONLY,
+            0, 0, 1, 1, hwnd, (HMENU)OCR_RESULT, win->instance, NULL);
+        if (!copy_result || !v->result) { DestroyWindow(hwnd); return; }
+        SendMessageW(v->result, WM_SETFONT, (WPARAM)v->font, FALSE);
+        if (v->dark) SetWindowTheme(v->result, L"DarkMode_Explorer", NULL);
         int columns = ocr_edit(v, table, false);
         if (columns < 0) {
             DestroyWindow(hwnd);

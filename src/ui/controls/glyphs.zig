@@ -22,6 +22,7 @@ pub const NavGlyph = enum(u8) {
     update = 8,
     about = 9,
     help = 10,
+    model = 11,
 };
 
 // Helper drawing a scaled polyline on the 24-unit glyph grid.
@@ -168,6 +169,18 @@ fn nav_program(glyph: NavGlyph) []const icons.IconOp {
             .{ .pts = &.{ 17, 20, 21, 20, 21, 16 } },
             .{ .pts = &.{ 8, 9, 16, 9 } },
             .{ .pts = &.{ 12, 9, 12, 16 } },
+        },
+        .model => &.{
+            .{ .kind = .rounded, .pts = &.{ 5, 5, 19, 19, 3 } },
+            .{ .kind = .rounded, .pts = &.{ 9, 9, 15, 15, 1 } },
+            .{ .pts = &.{ 9, 2, 9, 5 } },
+            .{ .pts = &.{ 15, 2, 15, 5 } },
+            .{ .pts = &.{ 9, 19, 9, 22 } },
+            .{ .pts = &.{ 15, 19, 15, 22 } },
+            .{ .pts = &.{ 2, 9, 5, 9 } },
+            .{ .pts = &.{ 2, 15, 5, 15 } },
+            .{ .pts = &.{ 19, 9, 22, 9 } },
+            .{ .pts = &.{ 19, 15, 22, 15 } },
         },
         .hotkeys => &.{
             .{ .kind = .rounded, .pts = &.{ 2.0, 5.5, 22.0, 18.7, 1.6 } },

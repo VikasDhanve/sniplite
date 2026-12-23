@@ -552,3 +552,45 @@ test "drawing tool hints use the same name and shortcut as the rectangle" {
         }
     }
 }
+
+test "Windows OCR model settings follow OCR and display three separate fields" {
+    if (!@import("features").ocr or @import("builtin").os.tag != .windows) return;
+    var cfg = config.Config{};
+    var ui = @import("ui/views/preferences.zig").PrefsUi{};
+    ui.layout(&cfg, &.{}, 714, 575, 1);
+    for (ui.widgets[0..ui.widget_count], 0..) |w, i| {
+        if (w.id != .nav_ocr) continue;
+        try expect(ui.widgets[i + 1].id == .nav_model);
+        try expect(ui.widgets[i + 2].id == .nav_hotkeys);
+        ui.set_page(11);
+        ui.layout(&cfg, &.{}, 714, 575, 1);
+        try expect(ui.model_fields[0].is_empty());
+        var changed = false;
+        for (ui.widgets[0..ui.widget_count]) |button| {
+            if (button.id != .model_add) continue;
+            _ = ui.on_mouse(&cfg, .down, button.rect.left + 3, button.rect.top + 3, 0, 0, &changed);
+            break;
+        }
+        ui.layout(&cfg, &.{}, 714, 575, 1);
+        try expect(ui.open_combo_id == .model_provider);
+        try expect(ui.model_fields[0].is_empty());
+        try expect(ui.on_key(&cfg, 40, 0, &changed));
+        try expect(ui.on_key(&cfg, 13, 0, &changed));
+        ui.layout(&cfg, &.{}, 714, 575, 1);
+        try expect(ui.model_provider == 1);
+        var bottom: i32 = 0;
+        for (ui.model_fields) |r| {
+            try expect(r.top > bottom and r.right > r.left and r.bottom <= 575);
+            bottom = r.bottom;
+        }
+        for (ui.widgets[0..ui.widget_count]) |button| {
+            if (button.id != .model_save) continue;
+            const action = ui.on_mouse(&cfg, .down, button.rect.left + 3, button.rect.top + 3, 0, 0, &changed);
+            try expect(action == .model_save);
+            try expect(!changed);
+            return;
+        }
+        return error.MissingModelSave;
+    }
+    return error.MissingOcrPage;
+}

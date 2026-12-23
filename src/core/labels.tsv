@@ -15,6 +15,19 @@ page_permissions	Permissions	系统权限	系統權限	権限	권한	Accès	Zugr
 page_update	Update	更新	更新	更新	업데이트	Mise à jour	Update	Actualización
 # only shared
 page_about	About	关于	關於	情報	정보	À propos	Info	Acerca de
+model_add	+ Add model	＋ 添加模型	＋ 新增模型	＋ モデル追加	＋ 모델 추가	＋ Ajouter	＋ Hinzufügen	＋ Añadir
+model_provider	Provider	服务商	服務商	プロバイダー	공급자	Fournisseur	Anbieter	Proveedor
+model_custom	Custom (OpenAI compatible)	自定义（兼容 OpenAI）	自訂（相容 OpenAI）	カスタム	사용자 지정	Personnalisé	Benutzerdefiniert	Personalizado
+model_activate	Save and use	保存并启用	儲存並啟用	保存して使用	저장 및 사용	Enregistrer et utiliser	Speichern und nutzen	Guardar y usar
+model_delete	Delete model	删除模型	刪除模型	モデル削除	모델 삭제	Supprimer	Löschen	Eliminar
+model_manage	Select a model to edit or activate it.	点击已保存的模型可编辑或切换，✓ 表示正在使用。	點選模型可編輯或切換，✓ 表示使用中。	モデルを選択して編集します。	모델을 선택하세요.	Sélectionnez un modèle.	Modell auswählen.	Elige un modelo.
+model_config	Model setup	模型配置	模型設定	モデル設定	모델 설정	Modèle	Modell	Modelo
+model_endpoint	API URL	API 地址	API 位址	API URL	API 주소	URL API	API-URL	URL de API
+model_name	Model name	模型名称	模型名稱	モデル名	모델 이름	Nom du modèle	Modellname	Nombre del modelo
+model_service	Translation service	翻译服务	翻譯服務	翻訳サービス	번역 서비스	Traduction	Übersetzung	Traducción
+model_hint	Use an OpenAI-compatible /v1 or /chat/completions URL.	填写兼容 OpenAI 的 /v1 或 /chat/completions 地址。	填入相容 OpenAI 的 /v1 或 /chat/completions 位址。	OpenAI 互換の URL を入力します。	OpenAI 호환 URL을 입력하세요.	URL compatible OpenAI.	OpenAI-kompatible URL.	URL compatible con OpenAI.
+model_key_hint	Leave blank to reuse the key for the same URL.	地址不变时，留空沿用已保存的密钥。	位址不變時，留空沿用已儲存的金鑰。	同じ URL の場合、空欄でキーを保持。	같은 URL이면 비워 두어 키를 유지하세요.	Vide pour garder la clé de la même URL.	Leer lassen, um den Schlüssel für dieselbe URL zu behalten.	En blanco se conserva la clave de la misma URL.
+model_selection	Translate sends the selection, or all text if none is selected.	翻译时仅发送选中文字，未选中时发送全文。	翻譯時只傳送選取的文字，未選取時傳送全文。	選択した文を送信します。未選択なら全文を送信します。	선택 영역이 없으면 전체 텍스트를 전송합니다.	Sans sélection, tout le texte est envoyé.	Ohne Auswahl wird der gesamte Text gesendet.	Sin selección se envía todo el texto.
 pref_language	Language	界面语言	介面語言	言語	언어	Langue	Sprache	Idioma
 pref_theme	Theme	外观主题	外觀主題	テーマ	테마	Thème	Design	Tema
 pref_auto_copy	Double-click to copy selection	双击选区自动复制到剪贴板	雙擊選取區域自動複製到剪貼簿	ダブルクリックで選択範囲をコピー	두 번 클릭해 선택 영역 복사	Double-cliquer pour copier la sélection	Auswahl mit Doppelklick kopieren	Doble clic para copiar la selección

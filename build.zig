@@ -317,6 +317,7 @@ fn windows_app(
         .files = &.{
             "src/platform/windows/win_http.c",
             "src/platform/windows/win_ocr.c",
+            "src/platform/windows/win_translation.c",
             "src/platform/windows/win_offline.c",
             "src/platform/windows/ocr/module.c",
         },

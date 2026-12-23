@@ -536,6 +536,39 @@ pub export fn snip_core_disable_exit_ask(source: types.ExitSource) callconv(.c) 
     return true;
 }
 
+pub export fn snip_core_model_label(slot: u32, name: [*:0]const u8) callconv(.c) void {
+    const state = &(core_state orelse return);
+    if (slot >= state.prefs.model_names.len) return;
+    const target = &state.prefs.model_names[slot];
+    const label = std.mem.span(name);
+    const n = @min(label.len, target.len - 1);
+    @memcpy(target[0..n], label[0..n]);
+    target[n] = 0;
+    state.prefs.model_slot = null;
+    if (state.prefs.active_page == 11) state.prefs.blur();
+}
+
+pub export fn snip_core_model_slot() callconv(.c) u32 {
+    const state = &(core_state orelse return 8);
+    return @intCast(state.prefs.model_slot orelse 8);
+}
+
+pub export fn snip_core_model_popup() callconv(.c) bool {
+    const state = &(core_state orelse return false);
+    return state.prefs.open_combo_id == .model_provider;
+}
+
+pub export fn snip_core_model_provider() callconv(.c) u32 {
+    const state = &(core_state orelse return 0);
+    return @intCast(state.prefs.model_provider);
+}
+
+pub export fn snip_core_prefs_model_rect(index: u32) callconv(.c) types.Rect {
+    const state = &(core_state orelse return .{});
+    if (index >= state.prefs.model_fields.len) return .{};
+    return state.prefs.model_fields[index];
+}
+
 pub export fn snip_core_prefs_field_rect() callconv(.c) types.Rect {
     const state = &(core_state orelse return .{});
     return state.prefs.native_field_rect();
@@ -1097,6 +1130,7 @@ comptime {
     if (@import("features").ocr) {
         _ = ocr_exports;
         _ = @import("capture/ocr_http.zig");
+        _ = @import("capture/translation.zig");
     }
     if (@import("features").record) _ = record_exports;
     _ = @import("record/effects.zig");

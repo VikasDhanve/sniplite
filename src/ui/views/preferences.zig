@@ -22,6 +22,7 @@ const ui_style = @import("../theme.zig");
 
 const Rect = types.Rect;
 const NavGlyph = glyphs.NavGlyph;
+const has_model_page = builtin.os.tag == .windows and @import("features").ocr;
 const ocr_models = [_][]const u8{ "PP-OCRv6 Tiny", "PP-OCRv6 Small", "PP-OCRv5 Korean", if (builtin.os.tag == .macos) "Apple Vision" else "Windows OCR", "Umi-OCR", "OCR.space", "Google Cloud Vision" };
 
 pub const RIPPLE_MS: f64 = 320.0;
@@ -47,6 +48,8 @@ pub const HostAction = enum(u32) {
     ocr_space_key = 30,
     ocr_vision_key = 31,
     clear_ocr_key = 32,
+    model_save = 33,
+    model_delete = 34,
 };
 
 // Quantize before requesting a repaint. The status text remains visible
@@ -107,6 +110,7 @@ const WidgetId = enum(u16) {
     nav_permissions = 17,
     nav_update = 18,
     nav_about = 19,
+    nav_model = 21,
     // General
     lang_combo = 100,
     theme_combo = 101,
@@ -219,6 +223,19 @@ const WidgetId = enum(u16) {
     upd_auto,
     upd_manual,
     about_github = 950,
+    model_save = 951,
+    model_add,
+    model_cancel,
+    model_delete,
+    model_provider,
+    profile0,
+    profile1,
+    profile2,
+    profile3,
+    profile4,
+    profile5,
+    profile6,
+    profile7,
     restore_defaults = 999,
 };
 
@@ -281,6 +298,10 @@ pub const PrefsUi = struct {
     last_height: i32 = 520,
     last_scale: f32 = 1.0,
     permission_rect: Rect = .{},
+    model_names: [8][512:0]u8 = @splat(@splat(0)),
+    model_slot: ?usize = null,
+    model_provider: usize = 0,
+    model_fields: [3]Rect = @splat(.{}),
     field_rect: Rect = .{},
     field: HostAction = .none,
     update: @import("../../core/update.zig").State = .{},
@@ -312,7 +333,8 @@ pub const PrefsUi = struct {
 
     // Switch active page and reset scroll/dropdown state.
     pub fn set_page(self: *PrefsUi, page_index: u32) void {
-        self.active_page = if (config.page_available(page_index)) @min(page_index, 9) else 0;
+        self.model_slot = null;
+        self.active_page = if (has_model_page and page_index == 11) 11 else if (config.page_available(page_index)) @min(page_index, 9) else 0;
         self.scroll_y = 0;
         self.blur();
     }
@@ -341,22 +363,25 @@ pub const PrefsUi = struct {
         self.widget_count = 0;
         self.permission_rect = .{};
         self.field_rect = .{};
+        self.model_fields = @splat(.{});
         self.field = .none;
 
         const locale = i18n.Locale{ .language = cfg.active_language() };
         self.choice_count = 0;
         const rail_w = rail_width(width, scale);
         const nav_pad_x = dip(scale, 6);
-        const nav_h = @min(dip(scale, 39), @max(1, @divTrunc(height - dip(scale, 12), if (self.include_permissions_page) @as(i32, 10) else 9)));
+        const nav_h = @min(dip(scale, 39), @max(1, @divTrunc(height - dip(scale, 12), if (self.include_permissions_page or has_model_page) @as(i32, 10) else 9)));
 
         var ny = dip(scale, 6);
-        for (0..10) |page| {
-            if (!config.page_available(page) or (page == 7 and !self.include_permissions_page)) continue;
+        for ([_]u32{ 0, 1, 2, 3, 4, 5, 11, 6, 7, 8, 9 }) |page| {
+            if (page == 11) {
+                if (!has_model_page) continue;
+            } else if (!config.page_available(page) or (page == 7 and !self.include_permissions_page)) continue;
             self.push(.{
                 .kind = .nav,
                 .id = @as(WidgetId, @fromBackingInt(@intCast(@backingInt(WidgetId.nav_general) + page))),
                 .rect = Rect{ .left = nav_pad_x, .top = ny, .right = rail_w - nav_pad_x, .bottom = ny + nav_h },
-                .label = locale.tr(@fromBackingInt(@intCast(page))),
+                .label = if (page == 11) locale.tr(.model_config) else locale.tr(@fromBackingInt(@intCast(page))),
                 .glyph = @as(NavGlyph, @fromBackingInt(@intCast(page))),
                 .selected = self.active_page == page,
                 .in_rail = true,
@@ -376,7 +401,7 @@ pub const PrefsUi = struct {
         var y = dip(scale, 18) - self.scroll_y;
 
         // Page title (23pt semibold).
-        const page_title = locale.tr(@fromBackingInt(@intCast(self.active_page)));
+        const page_title = if (self.active_page == 11) locale.tr(.model_config) else locale.tr(@fromBackingInt(@intCast(self.active_page)));
         self.push(.{
             .kind = .title,
             .rect = Rect{ .left = x0, .top = y, .right = x0 + pane_w, .bottom = y + dip(scale, 36) },
@@ -395,6 +420,52 @@ pub const PrefsUi = struct {
         };
 
         switch (self.active_page) {
+            11 => model_page: {
+                y += dip(scale, 12);
+                if (self.model_slot == null) {
+                    var count: usize = 0;
+                    for (&self.model_names) |*name| count += @intFromBool(name[0] != 0);
+                    if (count < self.model_names.len)
+                        self.add_button(x0, &y, btn_w, row_h, gap, .model_add, locale.tr(.model_add));
+                    if (count > 0) {
+                        y += dip(scale, 12);
+                        self.add_heading(x0, &y, pane_w, scale, locale.tr(.model_service));
+                        self.add_text(x0, &y, pane_w, scale, locale.tr(.model_manage));
+                        for (&self.model_names, 0..) |*name, i| {
+                            if (name[0] == 0) continue;
+                            const id: WidgetId = @fromBackingInt(@intCast(@backingInt(WidgetId.profile0) + i));
+                            self.add_button(x0, &y, pane_w, row_h, gap, id, std.mem.sliceTo(name, 0));
+                        }
+                    }
+                    break :model_page;
+                }
+                const existing = self.model_names[self.model_slot.?][0] != 0;
+                if (!existing) {
+                    self.choice_labels[0..5].* = .{ locale.tr(.model_provider), "OpenAI", "DeepSeek", "Kimi", locale.tr(.model_custom) };
+                    self.add_combo(x0, &y, split, field_w, row_h, gap, .model_provider, locale.tr(.model_service), self.choice_labels[0..5], self.model_provider);
+                    if (self.model_provider == 0) {
+                        self.add_button(x0, &y, btn_w, row_h, gap, .model_cancel, locale.tr(.ui_cancel));
+                        break :model_page;
+                    }
+                }
+                y += gap;
+                const labels = [_][]const u8{ locale.tr(.model_endpoint), locale.tr(.model_name), "API Key" };
+                for (labels, 0..) |label, i| {
+                    self.push(.{ .kind = .text, .rect = Rect{ .left = x0, .top = y, .right = x0 + split, .bottom = y + row_h }, .label = label });
+                    self.model_fields[i] = .{ .left = x0 + split, .top = y, .right = x0 + split + field_w, .bottom = y + row_h };
+                    y += row_h + gap;
+                }
+                y += gap;
+                self.add_text(x0, &y, pane_w, scale, locale.tr(.model_hint));
+                self.add_text(x0, &y, pane_w, scale, locale.tr(.model_key_hint));
+                self.add_text(x0, &y, pane_w, scale, locale.tr(.model_selection));
+                y += dip(scale, 14);
+                self.add_button_pair(x0, &y, pane_w, row_h, gap, scale, .model_save, locale.tr(.model_activate), .model_cancel, locale.tr(.ui_cancel));
+                if (existing) {
+                    y += dip(scale, 18);
+                    self.add_button(x0, &y, btn_w, row_h, gap, .model_delete, locale.tr(.model_delete));
+                }
+            },
             0 => {
                 // PG_GENERAL
                 y += dip(scale, 12);
@@ -699,6 +770,11 @@ pub const PrefsUi = struct {
                 if (widget.in_rail) continue;
                 widget.rect.top += delta;
                 widget.rect.bottom += delta;
+            }
+            for (&self.model_fields) |*r| {
+                if (r.is_empty()) continue;
+                r.top += delta;
+                r.bottom += delta;
             }
             if (!self.field_rect.is_empty()) {
                 self.field_rect.top += delta;
@@ -1019,7 +1095,7 @@ pub const PrefsUi = struct {
                         self.apply_combo_choice(cfg, w.id, @intCast(row));
                         self.open_combo_id = .none;
                         self.hovered_combo_row = -1;
-                        out_config_changed.* = true;
+                        out_config_changed.* = w.id != .model_provider;
                         return .none;
                     }
                 } else {
@@ -1180,7 +1256,7 @@ pub const PrefsUi = struct {
                         self.apply_combo_choice(cfg, w.id, @intCast(@min(last, row)));
                         self.open_combo_id = .none;
                         self.hovered_combo_row = -1;
-                        out_config_changed.* = true;
+                        out_config_changed.* = w.id != .model_provider;
                     },
                     else => return false,
                 }
@@ -1244,8 +1320,8 @@ pub const PrefsUi = struct {
     }
 
     fn apply_combo_choice(self: *PrefsUi, cfg: *config.Config, id: WidgetId, idx: usize) void {
-        _ = self;
         switch (id) {
+            .model_provider => self.model_provider = idx,
             .lang_combo => cfg.language = i18n.language(idx),
             .theme_combo => cfg.theme = @fromBackingInt(@intCast(@as(i32, @intCast(@min(idx, 2))))),
             .name_rule => cfg.file_name_rule = @intCast(@min(idx, 6)),
@@ -1286,6 +1362,29 @@ pub const PrefsUi = struct {
             .mcp_copy_config => return .mcp_copy_config,
             .clear_history => return .clear_history,
             .clear_ocr_key => return .clear_ocr_key,
+            .model_add => {
+                for (&self.model_names, 0..) |*name, i| {
+                    if (name[0] != 0) continue;
+                    self.model_slot = i;
+                    self.model_provider = 0;
+                    self.open_combo_id = .model_provider;
+                    self.hovered_combo_row = -1;
+                    break;
+                }
+                return .none;
+            },
+            .profile0, .profile1, .profile2, .profile3, .profile4, .profile5, .profile6, .profile7 => {
+                self.model_slot = @backingInt(id) - @backingInt(WidgetId.profile0);
+                self.model_provider = 0;
+                self.scroll_y = 0;
+                return .none;
+            },
+            .model_cancel => {
+                self.model_slot = null;
+                return .none;
+            },
+            .model_delete => return .model_delete,
+            .model_save => return .model_save,
             .field_apply => return .apply_field,
             .restore_defaults => {
                 cfg.restore_page_defaults(self.active_page);
@@ -1380,6 +1479,9 @@ pub const PrefsUi = struct {
         // 2. Render all laid-out widgets (rail + right paper pane).
         const button = Button{ .inset = dip(scale, 1), .radius = 6.0 * scale };
         const field = Button{ .radius = 5.0 * scale };
+        for (self.model_fields) |r| {
+            if (!r.is_empty()) _ = field.paint(&pane_surf, r, pal.field);
+        }
         if (!self.field_rect.is_empty()) {
             _ = field.paint(&pane_surf, self.field_rect, pal.field);
         }

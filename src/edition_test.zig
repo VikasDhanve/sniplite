@@ -148,3 +148,7 @@ test "Umi-OCR requires an IP literal and a decimal TCP port" {
         try equal("127.0.0.1:1224", cfg.umi_ocr_address.slice());
     }
 }
+
+test {
+    if (features.ocr) _ = @import("capture/translation.zig");
+}

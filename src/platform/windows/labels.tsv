@@ -79,6 +79,12 @@ Keep editing	继续编辑	繼續編輯	編集を続ける	편집 계속	Continue
 System default	系统默认	系統預設	システム既定	시스템 기본값	Valeur par défaut du système	Systemstandard	Predeterminado del sistema
 Enter the full path of an existing folder.	请输入已有文件夹的完整路径。	請輸入現有資料夾的完整路徑。	既存フォルダーのフルパスを入力してください。	기존 폴더의 전체 경로를 입력하세요.	Saisissez le chemin complet d’un dossier existant.	Vollständigen Pfad eines vorhandenen Ordners eingeben.	Introduzca la ruta completa de una carpeta existente.
 # only ocr
+Source text	原文	原文	原文	원문	Original	Original	Original
+Translation	译文	譯文	訳文	번역	Traduction	Übersetzung	Traducción
+Copy source	复制原文	複製原文	原文をコピー	원문 복사	Copier source	Original kopieren	Copiar original
+Copy translation	复制译文	複製譯文	訳文をコピー	번역 복사	Copier	Übersetzung	Copiar
+Google Translate	Google 翻译	Google 翻譯	Google 翻訳	Google 번역	Google	Google	Google
+AI Translate	模型翻译	模型翻譯	AI 翻訳	AI 번역	IA	KI	IA
 Markdown	Markdown	Markdown	Markdown	Markdown	Markdown	Markdown	Markdown
 # only update
 sniplite update	sniplite 有新版本	sniplite 有新版本	sniplite の新バージョン	sniplite 새 버전	Mise à jour de sniplite	sniplite-Update	Actualización de sniplite

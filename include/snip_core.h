@@ -326,6 +326,11 @@ void snip_core_reload_config(void);
 const char *snip_core_block_apps(void);
 bool snip_core_set_block_apps(const char *text);
 bool snip_core_disable_exit_ask(snip_exit_source_t source);
+void snip_core_model_label(uint32_t slot, const char *name);
+uint32_t snip_core_model_slot(void);
+bool snip_core_model_popup(void);
+uint32_t snip_core_model_provider(void);
+snip_rect_t snip_core_prefs_model_rect(uint32_t index);
 snip_rect_t snip_core_prefs_field_rect(void);
 /* The visible native text field uses the host action for its setting. */
 enum { SNIP_FIELD_SAVE = 9, SNIP_FIELD_RECORD = 10, SNIP_FIELD_APPS = 16, SNIP_FIELD_SPACE = 30, SNIP_FIELD_VISION = 31 };

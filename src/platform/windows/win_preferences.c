@@ -6,6 +6,10 @@
 
 #include "win_platform.h"
 #include "win_labels.h"
+#if SNIP_HAS_OCR
+#include "dialog.h"
+#include "win_translation.h"
+#endif
 #include <assert.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -24,6 +28,11 @@ typedef struct {
     int32_t w;
     int32_t h;
     bool timer_running, active, raised;
+#if SNIP_HAS_OCR
+    HWND model_fields[3];
+    HFONT model_font;
+    UINT model_dpi, model_provider, model_slot;
+#endif
     HWND field;
     UINT field_id;
     WNDPROC edit_proc;
@@ -164,7 +173,64 @@ static LRESULT CALLBACK field_edit_proc(HWND hwnd, UINT msg, WPARAM key, LPARAM 
     return CallWindowProcW(g_prefs.edit_proc, hwnd, msg, key, data);
 }
 
+#if SNIP_HAS_OCR
+static void model_fields_close(void) {
+    for (int i = 0; i < 3; ++i) {
+        if (g_prefs.model_fields[i]) DestroyWindow(g_prefs.model_fields[i]);
+        g_prefs.model_fields[i] = NULL;
+    }
+    if (g_prefs.model_font) DeleteObject(g_prefs.model_font);
+    g_prefs.model_font = NULL;
+}
+
+static void model_fields_layout(HWND parent, UINT dpi) {
+    snip_rect_t first = snip_core_prefs_model_rect(0);
+    if (first.right <= first.left) {
+        if (g_prefs.model_fields[0]) model_fields_close();
+        return;
+    }
+    if (snip_core_model_popup()) {
+        for (int i = 0; i < 3; ++i)
+            if (g_prefs.model_fields[i]) ShowWindow(g_prefs.model_fields[i], SW_HIDE);
+        return;
+    }
+    UINT provider = snip_core_model_provider(), slot = snip_core_model_slot();
+    if (g_prefs.model_fields[0] && (g_prefs.model_provider != provider || g_prefs.model_slot != slot))
+        model_fields_close();
+    if (!g_prefs.model_fields[0]) {
+        g_prefs.model_provider = provider;
+        g_prefs.model_slot = slot;
+        const int ids[] = { IDC_ENDPOINT, IDC_MODEL, IDC_TOKEN };
+        for (int i = 0; i < 3; ++i) {
+            DWORD style = WS_CHILD | ES_AUTOHSCROLL | (ids[i] == IDC_TOKEN ? ES_PASSWORD : 0);
+            g_prefs.model_fields[i] = CreateWindowExW(0, L"EDIT", NULL, style, 0, 0, 1, 1,
+                parent, (HMENU)(INT_PTR)ids[i], GetModuleHandleW(NULL), NULL);
+            if (!g_prefs.model_fields[i]) { model_fields_close(); return; }
+        }
+        translation_load_fields(parent);
+    }
+    if (!g_prefs.model_font || g_prefs.model_dpi != dpi) {
+        HFONT font = win_content_font(win_ui_face(), dpi);
+        if (!font) return;
+        for (int i = 0; i < 3; ++i)
+            SendMessageW(g_prefs.model_fields[i], WM_SETFONT, (WPARAM)font, FALSE);
+        if (g_prefs.model_font) DeleteObject(g_prefs.model_font);
+        g_prefs.model_font = font;
+        g_prefs.model_dpi = dpi;
+    }
+    int pad = MulDiv(8, dpi, 96), h = MulDiv(20, dpi, 96);
+    for (int i = 0; i < 3; ++i) {
+        snip_rect_t r = snip_core_prefs_model_rect(i);
+        SetWindowPos(g_prefs.model_fields[i], NULL, r.left + pad, (r.top + r.bottom - h) / 2,
+                     r.right - r.left - 2 * pad, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+}
+#endif
+
 static void field_layout(HWND parent, UINT dpi) {
+#if SNIP_HAS_OCR
+    model_fields_layout(parent, dpi);
+#endif
     snip_rect_t r = snip_core_prefs_field_rect();
     UINT id = snip_core_prefs_field();
     bool password = SNIP_HAS_OCR && (id == SNIP_FIELD_SPACE || id == SNIP_FIELD_VISION);
@@ -257,6 +323,16 @@ static void win_prefs_handle_action(uint32_t act) {
             field_reset();
             break;
 #if SNIP_HAS_OCR
+        case 34:
+            translation_delete(g_prefs.win->prefs_hwnd);
+            break;
+        case 33:
+            if (g_prefs.model_fields[0] && translation_save_fields(g_prefs.win->prefs_hwnd)) {
+                win_label_t label;
+                win_notice(win_label(label, WL_SAVED), 1500);
+                SetFocus(g_prefs.win->prefs_hwnd);
+            }
+            break;
         case 32:
             if (g_prefs.field && g_prefs.field_id == snip_core_prefs_field()) {
                 bool ok = win_ocr_key_store(g_prefs.field_id, NULL);
@@ -467,7 +543,7 @@ static LRESULT CALLBACK prefs_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         case WM_LBUTTONDOWN: {
             int32_t x = (int32_t)(short)LOWORD(lparam);
             int32_t y = (int32_t)(short)HIWORD(lparam);
-            if (GetFocus() == g_prefs.field) SetFocus(hwnd);
+            if (IsChild(hwnd, GetFocus())) SetFocus(hwnd);
             uint32_t prev_language = snip_core_language();
             uint32_t act = snip_core_prefs_mouse(SNIP_POINTER_DOWN, x, y, 0.0f, win_prefs_now_ms());
             if (prev_language != snip_core_language()) {
@@ -518,6 +594,9 @@ static LRESULT CALLBACK prefs_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
             break;
         }
         case WM_CLOSE:
+#if SNIP_HAS_OCR
+            model_fields_close();
+#endif
             if (g_prefs.timer_running) {
                 KillTimer(hwnd, PREFS_RIPPLE_TIMER_ID);
                 g_prefs.timer_running = false;
@@ -546,6 +625,7 @@ void win_settings_show(void *ctx) {
     g_prefs.win = win;
 #if SNIP_HAS_OCR
     win_ocr_refresh(win);
+    translation_refresh();
 #endif
     win_refresh_appearance();
 

@@ -1,3 +1,6 @@
 #define IDD_LEAVE 201
 #define IDC_LEAVE_TEXT 202
 #define IDC_LEAVE_ASK 203
+#define IDC_ENDPOINT 302
+#define IDC_MODEL 303
+#define IDC_TOKEN 304
